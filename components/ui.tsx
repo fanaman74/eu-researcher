@@ -14,35 +14,38 @@ import { activeItem } from "@/lib/navigation";
 
 /** GET a JSON endpoint; `url = null` skips the request. */
 export function useApi<T>(url: string | null) {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(Boolean(url));
-  const [error, setError] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!url) {
-      setData(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(false);
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Request failed with status ${res.status}`);
-      setData(await res.json());
-    } catch (err) {
-      console.error(`Error fetching ${url}:`, err);
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [url]);
+  const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  const [result, setResult] = useState<{ url: string; attempt: number; data: T | null; error: boolean } | null>(null);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!url) {
+      setResult(null);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(target: string) {
+      try {
+        const res = await fetch(target, { signal });
+        if (!res.ok) throw new Error(`Request failed with status ${res.status}`);
+        const data = await res.json();
+        if (!signal.aborted) setResult({ url: target, attempt, data, error: false });
+      } catch (err) {
+        if (signal.aborted) return;
+        console.error(`Error fetching ${target}:`, err);
+        setResult((old) => ({ url: target, attempt, data: old?.url === target ? old.data : null, error: true }));
+      }
+    }
+    void load(url);
+    return () => controller.abort();
+  }, [url, attempt]);
 
-  return { data, loading, error, reload: load };
+  // Never show a previous query's records under the new selection. Controls
+  // shared across queries can still use the last response while loading.
+  const current = result?.url === url ? result : null;
+  const loading = Boolean(url) && current?.attempt !== attempt;
+  return { data: current?.data ?? null, previousData: result?.data ?? null, loading, error: !loading && !!current?.error, reload };
 }
 
 // ── Page structure ────────────────────────────────────────────────────────
@@ -280,7 +283,7 @@ export function Segmented<T extends string>({
           type="button"
           onClick={() => onChange(o.value)}
           aria-pressed={value === o.value}
-          className={`min-h-11 px-3.5 text-sm font-semibold transition-colors duration-150 ${
+          className={`min-h-11 grow px-3.5 text-sm font-semibold transition-colors duration-150 ${
             value === o.value ? "bg-marker text-fg" : "bg-surface text-fg hover:bg-sunken"
           }`}
         >

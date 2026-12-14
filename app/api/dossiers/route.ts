@@ -5,7 +5,7 @@ import { listRadar } from "@/lib/radar";
 import { withTimeout } from "@/lib/cache";
 import { trackedQuestions } from "@/lib/epQuestions";
 import { listVotesForProcedure } from "@/lib/parliamentVotes";
-import type { DossierLinks } from "@/lib/types";
+import type { DossierCard, DossierLinks } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +13,19 @@ const SOURCE = "European Parliament Open Data Portal";
 
 export async function GET(req: Request) {
   try {
-    const id = new URL(req.url).searchParams.get("id");
+    const params = new URL(req.url).searchParams;
+    const id = params.get("id");
     if (!id) {
-      return NextResponse.json({ dossiers: await listDossiers(), source: SOURCE });
+      const dossiers = await listDossiers();
+      if (params.get("view") === "home") {
+        const cards = dossiers.map(({ id, reference, name, stage, lastActivity, available, actors }): DossierCard => {
+          const lead = actors.find((a) => a.role === "Rapporteur");
+          const rapporteur = lead ? { name: lead.name, group: lead.group, country: lead.country } : null;
+          return { id, reference, name, stage, lastActivity, available, rapporteur };
+        });
+        return NextResponse.json({ dossiers: cards, source: SOURCE });
+      }
+      return NextResponse.json({ dossiers, source: SOURCE });
     }
 
     const found = await getDossier(id);

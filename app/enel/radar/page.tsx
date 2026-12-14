@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Badge, Card, EmptyState, Loadable, Page, SearchBox, Segmented, SourceNote, formatDate, formatStamp, linkClass, plural, useApi } from "@/components/ui";
+import { Badge, Card, EmptyState, Loadable, Notice, Page, SearchBox, Segmented, SourceNote, formatDate, formatStamp, linkClass, plural, useApi } from "@/components/ui";
 import type { RadarItem } from "@/lib/types";
 
 type View = "Upcoming" | "Overdue" | "Adopted";
@@ -13,7 +13,7 @@ const VIEWS: { value: View; label: string }[] = [
 ];
 
 export default function RadarPage() {
-  const { data, loading, error, reload } = useApi<{ items: RadarItem[]; fetchedAt: string | null }>("/api/radar?all=1");
+  const { data, loading, error, reload } = useApi<{ items: RadarItem[]; fetchedAt: string | null; warning: string | null }>("/api/radar?all=1");
   const [view, setView] = useState<View>("Upcoming");
   const [search, setSearch] = useState("");
 
@@ -39,6 +39,7 @@ export default function RadarPage() {
       </div>
 
       <Loadable loading={loading} error={error} onRetry={reload} message="Reading the Commission's pipeline…">
+        {data?.warning && <Notice tone="warning">{data.warning}</Notice>}
         {items.length === 0 ? (
           <EmptyState title="No initiatives match" message={needle ? "Try a shorter or different word." : "Nothing in this group right now."} />
         ) : (

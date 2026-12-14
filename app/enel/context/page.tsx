@@ -8,7 +8,8 @@ type Filter = "all" | "stateAid";
 
 function Market() {
   const [zone, setZone] = useState("IT-North");
-  const { data, loading, error, reload } = useApi<{ market: MarketSnapshot; zones: string[] }>(`/api/context?view=market&zone=${zone}`);
+  const { data: current, previousData, loading, error, reload } = useApi<{ market: MarketSnapshot; zones: string[] }>(`/api/context?view=market&zone=${zone}`);
+  const data = current ?? previousData;
   const m = data?.market;
   const days = m?.days.slice(-14) ?? [];
   const peak = Math.max(1, ...days.map((d) => d.avg));
@@ -33,7 +34,7 @@ function Market() {
                   </Field>
                 </div>
               </div>
-              {latest ? (
+              {loading ? <p role="status">Updating prices…</p> : latest ? (
                 <>
                   <p className="text-base text-muted">
                     <span className="text-3xl font-semibold tabular-nums text-fg">{latest.avg.toFixed(1)}</span> {m.unit} on {formatDate(latest.date)}

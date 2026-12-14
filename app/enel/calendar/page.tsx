@@ -1,18 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
-import { Download } from "lucide-react";
-import { Badge, ButtonLink, Card, Disclosure, EmptyState, ExternalLink, Loadable, Notice, Page, Segmented, SourceNote, useApi } from "@/components/ui";
+import React, { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Download } from "lucide-react";
+import { Badge, Button, ButtonLink, Card, Disclosure, EmptyState, ExternalLink, Loadable, Loading, Notice, Page, Segmented, SourceNote, formatDate, plural, useApi } from "@/components/ui";
 import type { AgendaPart } from "@/lib/calendar";
+import { CALENDAR_FILTERS, calendarFilter, calendarView, isSittingDate, type CalendarData } from "@/lib/calendarViews";
 import type { CalendarEvent } from "@/lib/types";
 
-type Kind = "All" | CalendarEvent["kind"];
-const KINDS: { value: Kind; label: string }[] = [
-  { value: "All", label: "Everything" },
-  { value: "Consultation deadline", label: "Consultation deadlines" },
-  { value: "Planned adoption", label: "Planned adoptions" },
-  { value: "Plenary sitting", label: "Plenary sittings" },
-];
 const TONES: Record<CalendarEvent["kind"], "success" | "info" | "neutral"> = {
   "Consultation deadline": "success",
   "Planned adoption": "info",
@@ -82,27 +77,69 @@ function SittingRow({ e }: { e: CalendarEvent }) {
 }
 
 export default function CalendarPage() {
-  const { data, loading, error, reload } = useApi<{ events: CalendarEvent[]; gaps: string[] }>("/api/calendar");
-  const [kind, setKind] = useState<Kind>("All");
+  return (
+    <Suspense fallback={<Page><Loading message="Opening the calendar…" /></Page>}>
+      <CalendarContent />
+    </Suspense>
+  );
+}
 
-  const events = (data?.events ?? []).filter((e) => kind === "All" || e.kind === kind);
+function CalendarContent() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const filter = calendarFilter(params.get("filter"));
+  const date = params.get("sitting");
+  const sitting = isSittingDate(date) ? date : null;
+  const { data, loading, error, reload } = useApi<CalendarData>(sitting ? null : "/api/calendar");
+
+  if (sitting) {
+    return (
+      <Page title="Plenary agenda" description="European Parliament · Draft agenda" actions={
+        <ButtonLink href="/enel/calendar"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Full calendar</ButtonLink>
+      }>
+        <Card title={formatDate(sitting)}><Agenda date={sitting} /></Card>
+        <SourceNote>Source: European Parliament Open Data. Energy-related items are identified by keywords in their titles.</SourceNote>
+      </Page>
+    );
+  }
+
+  const { events, gaps } = data ? calendarView(data, filter) : { events: [], gaps: [] };
   const months = new Map<string, CalendarEvent[]>();
-  for (const e of events) months.set(e.date.slice(0, 7), [...(months.get(e.date.slice(0, 7)) ?? []), e]);
+  for (const e of events) {
+    const key = e.date.slice(0, 7);
+    if (!months.has(key)) months.set(key, []);
+    months.get(key)!.push(e);
+  }
 
   return (
     <Page
       actions={
-        <ButtonLink href="/api/calendar?format=ics" download variant="primary">
-          <Download className="w-4 h-4" aria-hidden="true" /> Add to Outlook (.ics)
-        </ButtonLink>
+        events.length > 0 && (
+          <ButtonLink href={`/api/calendar?format=ics&filter=${filter}`} download variant="primary">
+            <Download className="w-4 h-4" aria-hidden="true" /> {gaps.length ? "Export available dates" : "Add to Outlook"} (.ics)
+          </ButtonLink>
+        )
       }
     >
-      <Segmented label="Show" options={KINDS} value={kind} onChange={setKind} />
+      <Segmented label="Show" options={[...CALENDAR_FILTERS]} value={filter} onChange={(value) => {
+        router.replace(value === "all" ? "/enel/calendar" : `/enel/calendar?filter=${value}`, { scroll: false });
+      }} />
 
       <Loadable loading={loading} error={error} onRetry={reload} message="Building the calendar…">
         <div className="space-y-4">
-          {data?.gaps.map((g) => <Notice key={g} tone="warning">{g}</Notice>)}
-          {events.length === 0 && <EmptyState title="Nothing scheduled" message="No events of this type are coming up." />}
+          {gaps.length > 0 && (
+            <Notice tone="warning">
+              {gaps.map((g) => <p key={g}>{g}</p>)}
+              <Button className="mt-2" size="sm" onClick={reload}>Check again</Button>
+            </Notice>
+          )}
+          {events.length > 0 && <p role="status" className="text-sm text-muted">
+            Showing {plural(events.length, "event")}{filter === "due" && data ? ` through ${formatDate(data.deadlineThrough)}` : ""}. The Outlook file includes the dates shown here.
+          </p>}
+          {events.length === 0 && gaps.length === 0 && (
+            <EmptyState title={filter === "due" ? "No consultations closing within 14 days" : "Nothing scheduled"}
+              action={filter !== "all" && <ButtonLink href="/enel/calendar" size="sm">Show everything</ButtonLink>} />
+          )}
           {[...months.entries()].map(([key, list]) => (
             <Card key={key} title={monthLabel(`${key}-01`)}>
               <ul className="divide-y divide-line">

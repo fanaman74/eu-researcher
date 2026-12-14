@@ -15,7 +15,8 @@ export default function MeetingsPage() {
   const [peer, setPeer] = useState("Enel");
   const [draft, setDraft] = useState("");
   const [q, setQ] = useState("");
-  const { data, loading, error, reload } = useApi<MeetingsResponse>(`/api/peers?view=meetings&peer=${encodeURIComponent(peer)}&q=${encodeURIComponent(q)}`);
+  const { data: current, previousData, loading, error, reload } = useApi<MeetingsResponse>(`/api/peers?view=meetings&peer=${encodeURIComponent(peer)}&q=${encodeURIComponent(q)}`);
+  const data = current ?? previousData;
   const max = Math.max(1, ...(data?.benchmark ?? []).map((b) => b.cabinet + b.dg));
 
   return (
@@ -74,33 +75,37 @@ export default function MeetingsPage() {
                   busy={loading}
                 />
               </Card>
-              <p className="text-base text-muted" role="status">
-                {peer || q ? (
-                  <>
-                    {plural(data.total, "meeting")}
-                    {peer && <> with <strong className="text-fg">{peer}</strong></>}
-                    {q && <> matching “{q}”</>}
-                    {data.total > data.meetings.length && `, showing the ${data.meetings.length} most recent`}.
-                  </>
-                ) : (
-                  "Select an organisation or search to list meetings."
-                )}
-              </p>
-              {(peer || q) && data.meetings.length === 0 && <EmptyState title="No meetings found" message="Try another word or clear the organisation filter." />}
-              <ul className="space-y-5">
-                {data.meetings.map((m, n) => (
-                  <li key={`${m.date}-${m.host}-${n}`} className="border-t border-line pt-4 pb-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-subtle">
-                      <span className="font-semibold text-fg tabular-nums">{formatDate(m.date)}</span>
-                      <Badge tone={m.level === "Cabinet" ? "info" : "neutral"}>{m.level === "Cabinet" ? "Cabinet" : "Directorate-General"}</Badge>
-                      <span>{m.host}</span>
-                    </div>
-                    <p className="font-medium text-fg">{m.subject || "No subject given"}</p>
-                    <p className="text-sm text-muted"><span className="text-subtle">With: </span>{m.organisations.map((o) => o.name).join("; ")}</p>
-                    <p className="text-sm text-subtle">{m.officials.join("; ")}{m.location && ` · ${m.location}`}</p>
-                  </li>
-                ))}
-              </ul>
+              {loading ? <p role="status">Updating meetings…</p> : (
+                <>
+                  <p className="text-base text-muted" role="status">
+                    {peer || q ? (
+                      <>
+                        {plural(data.total, "meeting")}
+                        {peer && <> with <strong className="text-fg">{peer}</strong></>}
+                        {q && <> matching “{q}”</>}
+                        {data.total > data.meetings.length && `, showing the ${data.meetings.length} most recent`}.
+                      </>
+                    ) : (
+                      "Select an organisation or search to list meetings."
+                    )}
+                  </p>
+                  {(peer || q) && data.meetings.length === 0 && <EmptyState title="No meetings found" message="Try another word or clear the organisation filter." />}
+                  <ul className="space-y-5">
+                    {data.meetings.map((m, n) => (
+                      <li key={`${m.date}-${m.host}-${n}`} className="border-t border-line pt-4 pb-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-subtle">
+                          <span className="font-semibold text-fg tabular-nums">{formatDate(m.date)}</span>
+                          <Badge tone={m.level === "Cabinet" ? "info" : "neutral"}>{m.level === "Cabinet" ? "Cabinet" : "Directorate-General"}</Badge>
+                          <span>{m.host}</span>
+                        </div>
+                        <p className="font-medium text-fg">{m.subject || "No subject given"}</p>
+                        <p className="text-sm text-muted"><span className="text-subtle">With: </span>{m.organisations.map((o) => o.name).join("; ")}</p>
+                        <p className="text-sm text-subtle">{m.officials.join("; ")}{m.location && ` · ${m.location}`}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
           </div>
         )}

@@ -6,13 +6,14 @@
  * tagged under other topics are not. Planned quarters are the Commission's own
  * indicative planning and slip often.
  */
-import { cached, cachedAt, getJson, mapLimit } from "./cache";
+import { cached, cachedAt, getJson, mapLimit, withTimeout } from "./cache";
+import { brusselsDay } from "./brusselsDates";
 import type { RadarItem } from "./types";
 
 const BRP = "https://ec.europa.eu/info/law/better-regulation/brpapi";
 const PAGE_URL = "https://ec.europa.eu/info/law/better-regulation/have-your-say/initiatives";
 const TTL_MS = 12 * 60 * 60 * 1000;
-const CACHE_KEY = "radar";
+const CACHE_KEY = "radar:snapshot";
 
 const ACT_TYPES: Record<string, string> = {
   PROP_REG: "Proposal for a regulation",
@@ -57,7 +58,8 @@ export function parsePlannedPeriod(raw: string | null | undefined): { label: str
 }
 
 export function currentQuarter(now = new Date()): string {
-  return `${now.getUTCFullYear()}-${Math.floor(now.getUTCMonth() / 3) + 1}`;
+  const [year, month] = brusselsDay(now).split("-");
+  return `${year}-${Math.ceil(Number(month) / 3)}`;
 }
 
 /** Build a radar item from an initiative's detail record. Exported for tests. */
@@ -104,10 +106,13 @@ export function toRadarItem(group: any, now = new Date()): RadarItem {
 }
 
 /** Every energy-tagged initiative with its pipeline position. Slow on a cold cache (one request per initiative). */
-export async function listRadar(): Promise<RadarItem[]> {
+async function radarSnapshot() {
   return cached(CACHE_KEY, TTL_MS, async () => {
-    const page = (n: number) =>
-      getJson(`${BRP}/searchInitiatives?page=${n}&size=100&language=EN&topic=ENER`).then((r) => r.initiativeResultDtoPage);
+    const page = async (n: number) => {
+      const result = (await getJson(`${BRP}/searchInitiatives?page=${n}&size=100&language=EN&topic=ENER`)).initiativeResultDtoPage;
+      if (!Array.isArray(result?.content)) throw new Error("Missing Commission initiative list.");
+      return result;
+    };
     const first = await page(0);
     const rest = await Promise.all(Array.from({ length: Math.min((first?.totalPages ?? 1) - 1, 9) }, (_, i) => page(i + 1)));
     const ids: number[] = [first, ...rest].flatMap((p) => p?.content ?? []).map((i: any) => i.id);
@@ -120,7 +125,9 @@ export async function listRadar(): Promise<RadarItem[]> {
       });
     const items = await mapLimit(ids, 6, async (id) => {
       try {
-        return toRadarItem(await detail(id));
+        const group = await detail(id);
+        if (String(group?.id) !== String(id)) throw new Error("Missing initiative details.");
+        return toRadarItem(group);
       } catch (err) {
         console.warn(`[Radar] initiative ${id} skipped:`, (err as Error).message);
         return null;
@@ -129,11 +136,36 @@ export async function listRadar(): Promise<RadarItem[]> {
     const found = items.filter((i): i is RadarItem => i !== null);
     // A mostly-failed scan must not replace a good cache (and must not look like mass removals).
     if (found.length < ids.length * 0.8) throw new Error(`Radar scan incomplete (${found.length}/${ids.length}).`);
-    return found;
+    return { items: found, skipped: ids.length - found.length, truncated: first.totalPages > 10 };
   });
 }
 
-export const radarFetchedAt = () => cachedAt(CACHE_KEY);
+export async function listRadar(): Promise<RadarItem[]> {
+  return (await radarSnapshot()).items;
+}
+
+/** Keep usable records but make incomplete coverage visible to readers. */
+export async function radarCoverage() {
+  const { items, skipped, truncated } = await radarSnapshot();
+  const fetchedAt = cachedAt(CACHE_KEY);
+  const warnings: string[] = [];
+  if (fetchedAt && Date.now() - Date.parse(fetchedAt) >= TTL_MS) {
+    const when = new Date(fetchedAt).toLocaleString("en-GB", { timeZone: "Europe/Brussels", dateStyle: "medium", timeStyle: "short" });
+    warnings.push(`The Commission feed could not be refreshed. Showing data from ${when} Brussels time.`);
+  }
+  if (skipped) warnings.push(`The Commission feed is incomplete. ${skipped} initiative ${skipped === 1 ? "record is" : "records are"} missing.`);
+  if (truncated) warnings.push("Only the first 1,000 Commission initiatives were checked.");
+  return { items, fetchedAt, warning: warnings.join(" ") || null };
+}
+
+/** A slow scan can finish in the cache while the digest and plenary dates remain usable. */
+export async function planningData() {
+  try {
+    return await withTimeout(radarCoverage(), 35_000, "The Commission pipeline");
+  } catch {
+    return { items: [] as RadarItem[], fetchedAt: null, warning: "The Commission pipeline is unavailable. Consultation deadlines and planned adoptions could not be checked." };
+  }
+}
 
 /**
  * What is still coming: upcoming items by planned quarter (those without one last),

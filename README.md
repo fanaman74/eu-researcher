@@ -1,6 +1,14 @@
-# 🇪🇺 European Union Intelligence Portals (EU-Researcher)
+# EU Researcher
 
-> An Advanced EU Legal AI Gateway built to bridge citizens, advocates, and corporate public affairs professionals with live, semantic-level insights directly from the official European Union's databases.
+EU Researcher brings together EU energy policy updates, legislative files, consultations and legal research. Public-affairs teams can check what changed in Brussels, prepare for a meeting or export a briefing. Citizens and researchers can search EU law and follow the original sources.
+
+## Daily monitoring
+
+The homepage loads the previous 24 hours' change count independently of the Commission feed. The count covers the full window. If a database-backed digest exceeds 500 changes, the page and its exports disclose that only the latest 500 are shown.
+
+The deadline window includes today through the date 14 calendar days ahead in Brussels. The homepage count opens `/enel/calendar?filter=due`. The calendar keeps the filter in the URL, and the Outlook download uses the same filter. Direct agenda links use `/enel/calendar?sitting=YYYY-MM-DD` and load only that sitting.
+
+When Commission coverage is incomplete, stale or unavailable, the homepage withholds the deadline count. The calendar and digest retain usable records and explain the gap. This warning also travels with the plain-text and Word digests. A partial calendar download includes `-partial` in its filename.
 
 ---
 
@@ -107,8 +115,8 @@ To ensure high-fidelity summarization without truncation errors:
 ## 📦 Technology Stack
 
 * **Core Framework**: [Next.js 15](https://nextjs.org/) (App Router, Force-Dynamic API endpoints)
-* **Runtime**: [React 19](https://react.dev/) (Release Candidate)
-* **Styling**: [Tailwind CSS v4](https://tailwindcss.com/) (Frosted Glassmorphism, cybernetic dark palettes, HSL borders)
+* **Runtime**: [React 19](https://react.dev/)
+* **Styling**: [Tailwind CSS v4](https://tailwindcss.com/) with a light Bauhaus theme and self-hosted Outfit
 * **Icons**: [Lucide React](https://lucide.dev/)
 * **API Gateway**: [OpenRouter API / OpenAI SDK](https://openrouter.ai/)
 
@@ -117,7 +125,7 @@ To ensure high-fidelity summarization without truncation errors:
 ## 🚀 Getting Started
 
 ### 1. Prerequisites
-You need Node.js installed on your machine. Create a `.env` file in the root directory and populate it with your OpenRouter credentials (this file is pre-configured and automatically ignored by Git):
+Use Node.js 22.12 or later. Public monitoring works without an AI key. For a server-wide OpenRouter default, create a git-ignored `.env` file in the root directory.
 
 ```env
 OPENROUTER_API_KEY=your_openrouter_api_key
@@ -126,7 +134,7 @@ LDH_API_KEY=your_optional_ldh_api_key
 
 ### 2. Install Dependencies
 ```bash
-npm install
+npm ci
 ```
 
 ### 3. Start Development Server
@@ -156,7 +164,7 @@ The app deploys to **Railway** (Nixpacks builder, `npm run build` → `npm run s
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Yes | Powers all AI chat & summarization features. |
+| `OPENROUTER_API_KEY` | Optional | Sets the server default for OpenRouter when a personal profile is absent. |
 | `DATABASE_URL` | Recommended | PostgreSQL connection string (Prisma + pg adapter). Without it, the politics tracker uses in-memory storage and cron ingestion is skipped. Apply the schema with `npx prisma migrate deploy`. |
 | `CRON_SECRET` | Yes | Bearer token protecting `/api/cron`. The endpoint refuses all requests while unset. |
 | `INGEST_API_KEY` | Yes (prod) | Bearer token protecting `POST /api/politics-tracker` event ingestion. |

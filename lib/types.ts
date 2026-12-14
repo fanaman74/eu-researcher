@@ -227,6 +227,10 @@ export interface Dossier {
   available: boolean;
 }
 
+export type DossierCard = Pick<Dossier, "id" | "reference" | "name" | "stage" | "lastActivity" | "available"> & {
+  rapporteur: Pick<DossierActor, "name" | "group" | "country"> | null;
+};
+
 /** Items linked to a dossier by its hand-made mapping (keywords and procedure reference). */
 export interface DossierLinks {
   initiatives: RadarItem[];

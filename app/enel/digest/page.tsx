@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Download } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Loadable, Page, Segmented, SourceNote, formatDate, formatStamp, linkClass, plural, useApi } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Loadable, Notice, Page, Segmented, SourceNote, formatDate, formatStamp, linkClass, plural, useApi } from "@/components/ui";
+import { brusselsDay } from "@/lib/brusselsDates";
 import { downloadDocx } from "@/lib/exportBriefing";
 import type { Digest } from "@/lib/digest";
 
@@ -17,21 +18,30 @@ export default function DigestPage() {
   const [hours, setHours] = useState("24");
   const { data, loading, error, reload } = useApi<{ digest: Digest; text: string }>(`/api/changes?view=digest&hours=${hours}`);
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const digest = data?.digest;
   const total = digest?.sections.reduce((n, s) => n + s.changes.length, 0) ?? 0;
 
   const copy = async () => {
     if (!data) return;
-    await navigator.clipboard.writeText(data.text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+    setExportError("");
+    try {
+      await navigator.clipboard.writeText(data.text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setExportError("Clipboard access was blocked. Open the text version to copy it manually.");
+    }
   };
 
-  const exportWord = () => {
+  const exportWord = async () => {
     if (!digest) return;
-    downloadDocx({
+    setExporting(true);
+    setExportError("");
+    await downloadDocx({
       title: "EU regulatory digest",
-      subtitle: `${formatDate(digest.generatedAt)} — changes in the last ${digest.hours} hours`,
+      subtitle: `${formatDate(brusselsDay(new Date(digest.generatedAt)))} — changes in the last ${digest.hours} hours. ${digest.changeWarning ?? ""}`.trim(),
       sections: [
         ...digest.sections.map((s) => ({
           heading: `${s.label} (${s.changes.length})`,
@@ -39,33 +49,43 @@ export default function DigestPage() {
         })),
         {
           heading: "Consultation deadlines in the next 14 days",
-          lines: digest.deadlines.map((d) => `${d.feedbackEnd}: ${d.title} (${d.totalFeedback} responses so far)`),
+          lines: [
+            ...(digest.deadlineWarning ? [digest.deadlineWarning] : []),
+            ...digest.deadlines.map((d) => `${d.feedbackEnd}: ${d.title} (${d.totalFeedback} responses so far)`),
+          ],
         },
       ],
       source: "Sources: European Commission (Have Your Say, press corner, meeting transparency), European Parliament Open Data.",
-    });
+    }).catch(() => setExportError("The Word file could not be created. Try again or use the text version."));
+    setExporting(false);
   };
 
   return (
     <Page
       actions={
         <>
-          <Button onClick={copy} disabled={!data}>
+          <Button onClick={copy} disabled={!data || loading || error}>
             {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
             {copied ? "Copied" : "Copy as text"}
           </Button>
-          <Button onClick={exportWord} disabled={!digest}>
+          <Button onClick={exportWord} disabled={!digest || loading || error} loading={exporting}>
             <Download className="w-4 h-4" aria-hidden="true" /> Download Word
           </Button>
         </>
       }
     >
-      <Segmented label="Period" options={WINDOWS} value={hours} onChange={setHours} />
+      <Segmented label="Period" options={WINDOWS} value={hours} onChange={(value) => {
+        setHours(value);
+        setCopied(false);
+        setExportError("");
+      }} />
+      {exportError && <Notice tone="warning">{exportError} <a className={linkClass} href={`/api/changes?view=text&hours=${hours}`}>Open text version</a></Notice>}
       <span role="status" className="sr-only">{copied ? "Digest copied to the clipboard" : ""}</span>
 
       <Loadable loading={loading} error={error} onRetry={reload} message="Building the digest…">
         {digest && (
           <div className="space-y-4">
+            {digest.changeWarning && <Notice tone="warning">{digest.changeWarning}</Notice>}
             {total === 0 && (
               <EmptyState
                 title="No changes in this period"
@@ -94,10 +114,14 @@ export default function DigestPage() {
               </Card>
             ))}
 
-            <Card title={`Consultations closing in the next 14 days (${digest.deadlines.length})`}>
-              {digest.deadlines.length === 0 ? (
-                <p className="text-sm text-muted">None.</p>
-              ) : (
+            <Card title={`Consultations closing in the next 14 days${digest.deadlineWarning ? "" : ` (${digest.deadlines.length})`}`}>
+              {digest.deadlineWarning && (
+                <Notice tone="warning">
+                  {digest.deadlineWarning} <Button size="sm" variant="ghost" onClick={reload}>Check again</Button>
+                </Notice>
+              )}
+              {digest.deadlines.length === 0 && !digest.deadlineWarning && <p className="text-sm text-muted">None.</p>}
+              {digest.deadlines.length > 0 && (
                 <ul className="divide-y divide-line">
                   {digest.deadlines.map((d) => (
                     <li key={d.id} className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row gap-1 sm:gap-4">

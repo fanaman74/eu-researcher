@@ -41,11 +41,16 @@ export function cachedAt(key: string): string | null {
 }
 
 /** Reject if `promise` has not settled within `ms`. The underlying work keeps running (and filling its cache). */
-export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} is still loading.`)), ms)),
-  ]);
+export async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} is still loading.`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer!);
+  }
 }
 
 /** Run `fn` over `items` with bounded concurrency. */

@@ -255,6 +255,8 @@ describe("digestText", () => {
         generatedAt: "2026-10-02T06:00:00Z",
         hours: 24,
         persistent: true,
+        changeWarning: null,
+        deadlineWarning: null,
         sections: [{ source: "dossier", label: "Legislative files", changes: [
           { id: "a", source: "dossier", externalId: "2025-0399", kind: "changed", title: "TEN-E", summary: "Stage: A → B", url: "/enel/dossiers/2025-0399", detectedAt: "2026-10-02T00:00:00Z" },
         ] }],

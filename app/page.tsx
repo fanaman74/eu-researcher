@@ -3,11 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CalendarDays } from "lucide-react";
-import { Badge, ButtonLink, ErrorState, Notice, formatDate, linkClass, useApi } from "@/components/ui";
+import { Badge, Button, ButtonLink, ErrorState, Notice, formatDate, linkClass, useApi } from "@/components/ui";
 import { OfficeNews, useOfficeNews } from "@/components/OfficeNews";
 import { NAV } from "@/lib/navigation";
-import type { Digest } from "@/lib/digest";
-import type { CalendarEvent, Dossier } from "@/lib/types";
+import type { CalendarEvent, DossierCard } from "@/lib/types";
 
 function WindFarm() {
   return (
@@ -61,23 +60,22 @@ const cardClass = "home-data-card flex h-full flex-col gap-3 p-5 pr-8";
 const skeleton = (n: number) => Array.from({ length: n }, (_, i) => <li key={i} className="loading-skeleton h-32 border-2 border-line-strong" aria-hidden="true" />);
 
 export default function HomePage() {
-  const digest = useApi<{ digest: Digest }>("/api/changes?view=digest&hours=24");
-  const files = useApi<{ dossiers: Dossier[] }>("/api/dossiers");
-  const calendar = useApi<{ events: CalendarEvent[]; gaps: string[] }>("/api/calendar");
+  const changes = useApi<{ count: number; persistent: boolean }>("/api/changes?view=count");
+  const files = useApi<{ dossiers: DossierCard[] }>("/api/dossiers?view=home");
+  const calendar = useApi<{ events: CalendarEvent[]; gaps: string[]; deadlineCount: number | null }>("/api/calendar?view=home");
   const officeNews = useOfficeNews();
   const [today, setToday] = useState("");
   useEffect(() => {
     setToday(new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Brussels" }));
   }, []);
 
-  const d = digest.data?.digest;
-  const changes = d?.sections.reduce((n, s) => n + s.changes.length, 0);
   const dossiers = files.data?.dossiers ?? [];
-  const inNegotiation = dossiers.filter((x) => /negotiation|trilogue/i.test(x.lastActivity?.label ?? "")).length;
+  const inNegotiation = dossiers.every((x) => x.available)
+    ? dossiers.filter((x) => /negotiation|trilogue/i.test(x.lastActivity?.label ?? "")).length
+    : undefined;
   const pending = (v: number | undefined, loading: boolean, error: boolean): number | "…" | "—" => (loading ? "…" : error || v === undefined ? "—" : v);
 
-  // Dated events only: a planned adoption is a quarter, not a deadline.
-  const dates = (calendar.data?.events ?? []).filter((e) => e.kind !== "Planned adoption").slice(0, 6);
+  const dates = calendar.data?.events ?? [];
   const calendarGaps = calendar.data?.gaps ?? [];
 
   return (
@@ -102,11 +100,13 @@ export default function HomePage() {
         </div>
 
         <ul className="home-figures mt-6 sm:mt-8" aria-label="Today in numbers">
-          <Figure value={pending(changes, digest.loading, digest.error)} label="Changes since yesterday" href="/enel/digest" />
-          <Figure value={pending(d?.deadlines.length, digest.loading, digest.error)} label="Consultations closing within 14 days" href="/enel/calendar" />
+          <Figure value={pending(changes.data?.count, changes.loading, changes.error)} label="Changes since yesterday" href="/enel/digest" />
+          <Figure value={pending(calendar.data?.deadlineCount ?? undefined, calendar.loading, calendar.error)} label="Consultations closing within 14 days" href="/enel/calendar?filter=due" />
           <Figure value={pending(files.data ? inNegotiation : undefined, files.loading, files.error)} label="Watched files in negotiation" href="/enel/dossiers" />
           <Figure value={pending(files.data ? dossiers.length : undefined, files.loading, files.error)} label="Watched legislative files" href="/enel/dossiers" />
         </ul>
+        {changes.error && <ErrorState title="Change count unavailable" onRetry={changes.reload} />}
+        {changes.data && !changes.data.persistent && <p className="mt-3 text-sm text-subtle">Change history is kept in server memory only, so it restarts when the server does.</p>}
       </section>
 
       <div className="mt-8 space-y-10 sm:mt-10 lg:space-y-12">
@@ -128,6 +128,7 @@ export default function HomePage() {
                 <ul className="mt-1 list-disc pl-5">
                   {calendarGaps.map((gap) => <li key={gap}>{gap}</li>)}
                 </ul>
+                <Button className="mt-2" size="sm" onClick={calendar.reload}>Check again</Button>
               </Notice>
             )}
             {calendar.error ? (
@@ -146,7 +147,7 @@ export default function HomePage() {
                           </h3>
                           <p className="mt-auto text-sm">
                             {e.kind === "Plenary sitting" ? (
-                              <Link href="/enel/calendar" className={linkClass}>See the agenda</Link>
+                              <Link href={`/enel/calendar?sitting=${e.date}`} className={linkClass}>See the agenda<span className="sr-only"> for {formatDate(e.date)}</span></Link>
                             ) : (
                               <a href={e.url} target="_blank" rel="noopener noreferrer" className={linkClass}>Open the consultation<span className="sr-only"> (opens in a new tab)</span></a>
                             )}
@@ -172,7 +173,7 @@ export default function HomePage() {
                 {files.loading
                   ? skeleton(6)
                   : dossiers.map((x) => {
-                      const rapporteur = x.actors.find((a) => a.role === "Rapporteur");
+                      const { rapporteur } = x;
                       return (
                         <li key={x.id}>
                           <Link href={`/enel/dossiers/${x.id}`} className={`${cardClass} group`}>
@@ -182,10 +183,10 @@ export default function HomePage() {
                             </span>
                             <h3 className="text-xl font-bold text-fg group-hover:underline">{x.name}</h3>
                             <span className="text-sm text-muted">
-                              {x.lastActivity ? `${x.lastActivity.label}, ${formatDate(x.lastActivity.date)}` : "No activity yet"}
+                              {x.lastActivity ? `${x.lastActivity.label}, ${formatDate(x.lastActivity.date)}` : x.available ? "No activity yet" : "Activity unavailable"}
                             </span>
                             <span className="mt-auto pt-3 border-t border-line text-sm text-muted flex items-center justify-between gap-3">
-                              <span>Rapporteur: {rapporteur ? `${rapporteur.name} (${[rapporteur.group, rapporteur.country].filter(Boolean).join(", ")})` : "not appointed yet"}</span>
+                              <span>Rapporteur: {rapporteur ? `${rapporteur.name} (${[rapporteur.group, rapporteur.country].filter(Boolean).join(", ")})` : x.available ? "not appointed yet" : "unavailable"}</span>
                               <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                             </span>
                           </Link>
@@ -219,7 +220,6 @@ export default function HomePage() {
           </div>
         </section>
 
-        {d && !d.persistent && <p className="text-sm text-subtle">Change history is kept in server memory only, so it restarts when the server does.</p>}
       </div>
     </div>
   );

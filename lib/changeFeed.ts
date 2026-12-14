@@ -31,6 +31,7 @@ type Fields = Record<string, string | null>;
 type Detected = Omit<ChangeEvent, "id" | "detectedAt">;
 
 const RETENTION_DAYS = 90;
+const CHANGE_LIMIT = 500;
 const show = (v: string | null | undefined) => (v == null || v === "" ? "none" : v);
 
 /** Compare a snapshot with the previously stored state. Pure; exported for tests. */
@@ -128,10 +129,27 @@ export async function recordSnapshot(
   }
 }
 
+/** The home page only needs a count. Avoid reading every title and summary. */
+export async function countDailyChanges() {
+  const since = new Date(Date.now() - 86_400_000);
+  const prisma = getPrisma();
+  if (prisma) {
+    try {
+      const count = await prisma.changeEvent.count({ where: { detectedAt: { gte: since } } });
+      return { count, persistent: true };
+    } catch (err) {
+      dbFailed(err);
+    }
+  }
+  const count = mem.events.reduce((n, event) => n + Number(Date.parse(event.detectedAt) >= since.getTime()), 0);
+  return { count, persistent: false };
+}
+
 /** Recorded changes, newest first. */
 export async function listChanges({ days = 7, source }: { days?: number; source?: ChangeSource } = {}): Promise<{
   changes: ChangeEvent[];
   persistent: boolean;
+  truncated: boolean;
 }> {
   const since = new Date(Date.now() - days * 86_400_000);
   const prisma = getPrisma();
@@ -140,11 +158,12 @@ export async function listChanges({ days = 7, source }: { days?: number; source?
       const rows = await prisma.changeEvent.findMany({
         where: { detectedAt: { gte: since }, ...(source ? { source } : {}) },
         orderBy: { detectedAt: "desc" },
-        take: 500,
+        take: CHANGE_LIMIT + 1,
       });
       return {
         persistent: true,
-        changes: rows.map((r) => ({ ...r, source: r.source as ChangeSource, kind: r.kind as ChangeEvent["kind"], detectedAt: r.detectedAt.toISOString() })),
+        truncated: rows.length > CHANGE_LIMIT,
+        changes: rows.slice(0, CHANGE_LIMIT).map((r) => ({ ...r, source: r.source as ChangeSource, kind: r.kind as ChangeEvent["kind"], detectedAt: r.detectedAt.toISOString() })),
       };
     } catch (err) {
       dbFailed(err);
@@ -152,6 +171,7 @@ export async function listChanges({ days = 7, source }: { days?: number; source?
   }
   return {
     persistent: false,
+    truncated: false,
     changes: mem.events
       .filter((e) => Date.parse(e.detectedAt) >= since.getTime() && (!source || e.source === source))
       .sort((a, b) => b.detectedAt.localeCompare(a.detectedAt)),

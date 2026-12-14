@@ -6,10 +6,13 @@
  * calendar (blocks automated access) and transposition deadlines (the source
  * carries several conflicting dates per directive).
  */
-import { cached } from "./cache";
+import { createHash } from "node:crypto";
+import { cached, cachedAt } from "./cache";
+import { brusselsDay, deadlineLimit } from "./brusselsDates";
+import { isSittingDate, type CalendarData, type CalendarFilter } from "./calendarViews";
 import { epGet } from "./meps";
 import { ENERGY_RE } from "./epQuestions";
-import { listRadar } from "./radar";
+import { planningData } from "./radar";
 import type { CalendarEvent, RadarItem } from "./types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -100,7 +103,7 @@ export function toAgenda(rows: any[]): AgendaPart[] {
 
 /** The draft agenda of one plenary sitting. The Parliament fills it in during the weeks before. */
 export async function getSittingAgenda(date: string): Promise<{ date: string; parts: AgendaPart[]; agendaUrl: string } | null> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!isSittingDate(date)) return null;
   return cached(`ep:agenda:${date}`, 6 * 60 * 60 * 1000, async () => {
     try {
       const data = await epGet(`/meetings/MTG-PL-${date}/foreseen-activities?offset=0&limit=300`);
@@ -124,8 +127,10 @@ export function radarEvents(items: RadarItem[], today: string): CalendarEvent[] 
       const [year, q] = i.plannedSort.split("-").map(Number);
       // A quarter is a three-month window; pin the entry to its last day rather than
       // drawing a quarter-long banner across the calendar.
+      const date = isoDay(new Date(Date.UTC(year, q * 3, 0)));
+      if (date < today) continue;
       out.push({
-        date: isoDay(new Date(Date.UTC(year, q * 3, 0))),
+        date,
         kind: "Planned adoption",
         title: `${i.title} — ${i.actType || "act"} planned by end of ${i.plannedPeriod}`,
         url: i.url,
@@ -135,18 +140,28 @@ export function radarEvents(items: RadarItem[], today: string): CalendarEvent[] 
   return out;
 }
 
-export async function listCalendar(): Promise<{ events: CalendarEvent[]; gaps: string[] }> {
-  const today = isoDay(new Date());
-  const year = new Date().getUTCFullYear();
-  const gaps: string[] = [];
-
-  const [radar, thisYear, nextYear] = await Promise.allSettled([listRadar(), plenarySittings(year), plenarySittings(year + 1)]);
-  const events: CalendarEvent[] = [];
-  if (radar.status === "fulfilled") events.push(...radarEvents(radar.value, today));
-  else gaps.push("Commission pipeline (consultation deadlines and planned quarters) could not be loaded.");
-
-  const sittings = [thisYear, nextYear].flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-  if (thisYear.status === "rejected") gaps.push("Parliament plenary dates could not be loaded.");
+export async function listCalendar(filter: CalendarFilter = "all"): Promise<CalendarData> {
+  const today = brusselsDay();
+  const year = Number(today.slice(0, 4));
+  const years = filter === "all" || filter === "plenary" ? [year, year + 1] : [];
+  const [radar, results] = await Promise.all([
+    filter === "plenary" ? null : planningData(),
+    Promise.allSettled(years.map(plenarySittings)),
+  ]);
+  const events = radarEvents(radar?.items ?? [], today);
+  const plenaryWarnings: string[] = [];
+  const sittings = results.flatMap((result, index) => {
+    const y = years[index];
+    if (result.status === "rejected") {
+      plenaryWarnings.push(`Parliament plenary dates for ${y} could not be loaded.`);
+      return [];
+    }
+    const at = cachedAt(`ep:plenary:${y}`);
+    if (at && Date.now() - Date.parse(at) >= DAY_MS) {
+      plenaryWarnings.push(`Plenary dates for ${y} could not be refreshed. Showing the list from ${brusselsDay(new Date(at))}.`);
+    }
+    return result.value;
+  });
   for (const s of sittings.filter((x) => x.date >= today)) {
     events.push({
       date: s.date,
@@ -159,7 +174,7 @@ export async function listCalendar(): Promise<{ events: CalendarEvent[]; gaps: s
   }
 
   events.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
-  return { events, gaps };
+  return { events, deadlineThrough: deadlineLimit(today), pipelineWarning: radar?.warning ?? null, plenaryWarnings };
 }
 
 const icsText = (s: string) => s.replace(/\\/g, "\\\\").replace(/([,;])/g, "\\$1").replace(/\r?\n/g, "\\n");
@@ -189,10 +204,12 @@ function fold(line: string): string {
 export function toIcs(events: CalendarEvent[], stamp = new Date()): string {
   const dtstamp = stamp.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//EU Researcher//Regulatory Calendar//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:EU regulatory calendar"];
-  events.forEach((e, n) => {
+  events.forEach((e) => {
+    // A different filter or a new event must not change another event's identity.
+    const id = createHash("sha256").update(`${e.kind}\n${e.url}`).digest("hex").slice(0, 32);
     lines.push(
       "BEGIN:VEVENT",
-      `UID:${icsDay(e.date)}-${n}-${e.kind.replace(/\s+/g, "-").toLowerCase()}@eu-researcher`,
+      `UID:${id}@eu-researcher`,
       `DTSTAMP:${dtstamp}`,
       `DTSTART;VALUE=DATE:${icsDay(e.date)}`,
       `DTEND;VALUE=DATE:${icsDay(nextDay(e.date))}`, // DTEND is exclusive
